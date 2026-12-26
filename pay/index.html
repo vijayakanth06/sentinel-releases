@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Pay with UPI</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #fff; color: #111318;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 420px; margin: 0 auto; padding: 35vh 24px 24px;
+    display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
+  .pay { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 58px;
+    border-radius: 29px; background: #17191F; color: #fff; font-size: 17px; font-weight: 700; text-decoration: none; }
+  .id { display: inline-flex; align-items: center; gap: 10px; background: #F3F4F7;
+    border-radius: 16px; padding: 6px 6px 6px 16px; max-width: 100%; }
+  .id span { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; text-align: left; }
+  .copy { font: inherit; cursor: pointer; border: 0; min-height: 44px; padding: 0 14px; border-radius: 12px;
+    background: #fff; color: #1B2C74; font-size: 14px; font-weight: 700; }
+  h1 { margin: 0; font-size: 20px; font-weight: 600; }
+  .hint { margin: 0; font-size: 14px; color: #5D6169; }
+  a:focus-visible, button:focus-visible { outline: 3px solid #1B2C74; outline-offset: 2px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main id="fallback" class="fallback" hidden>
+  <a class="pay" id="pay" href="#">Pay with UPI app</a>
+  <div class="id">
+    <span id="vpa"></span>
+    <button class="copy" id="copy" type="button">Copy</button>
+  </div>
+</main>
+<main id="broken" class="broken" hidden>
+  <h1>This pay link doesn't work</h1>
+  <p class="hint">Ask for the reminder again.</p>
+</main>
+<script>
+(function () {
+  'use strict';
+  var VPA = /^[a-z0-9._-]{2,64}@[a-z0-9.-]{2,32}$/;
+
+  function clip(s, max) {
+    s = String(s || '').trim();
+    var out = '', n = 0;
+    for (var ch of s) { if (n + ch.length > max) break; out += ch; n += ch.length; }
+    return out;
+  }
+
+  // The request from the part after #, checked; null when it isn't usable.
+  function parse(hash) {
+    var q = new URLSearchParams(String(hash || '').replace(/^#/, ''));
+    var pa = (q.get('pa') || '').trim().toLowerCase();
+    if (!VPA.test(pa)) return null;
+    var am = null;
+    var raw = q.get('am');
+    if (raw !== null && /^\d{1,6}(\.\d{1,2})?$/.test(raw)) {
+      var v = Number(raw);
+      if (v >= 1 && v <= 100000) am = v.toFixed(2);
+    }
+    return { pa: pa, pn: clip(q.get('pn'), 50), tn: clip(q.get('tn'), 50), am: am };
+  }
+
+  function upiUrl(r) {
+    var p = new URLSearchParams();
+    p.set('pa', r.pa);
+    if (r.pn) p.set('pn', r.pn);
+    if (r.am) p.set('am', r.am);
+    if (r.tn) p.set('tn', r.tn);
+    p.set('cu', 'INR');
+    return 'upi://pay?' + p.toString().replace(/\+/g, '%20');
+  }
+
+  function rupees(am) {
+    var n = Number(am);
+    var whole = Math.floor(n), paise = Math.round((n - whole) * 100);
+    var s = whole.toLocaleString('en-IN');
+    return '\u20B9' + s + (paise ? '.' + String(paise).padStart(2, '0') : '');
+  }
+
+  if (typeof window === 'undefined') {
+    module.exports = { parse: parse, upiUrl: upiUrl, rupees: rupees, clip: clip };
+    return;
+  }
+
+  var r = parse(location.hash);
+  if (!r) { document.getElementById('broken').hidden = false; return; }
+  var url = upiUrl(r);
+  var mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  if (mobile) {
+    location.replace(url);
+  }
+
+  // Shown only when no UPI app opened (or on a computer): a button that
+  // tries again, and the UPI ID to copy.
+  var first = r.pn ? r.pn.split(/\s+/)[0] : '';
+  document.title = first ? 'Pay ' + first : 'Pay with UPI';
+  var pay = document.getElementById('pay');
+  pay.href = url;
+  pay.textContent = r.am ? 'Pay ' + rupees(r.am) : 'Pay with UPI app';
+  document.getElementById('vpa').textContent = r.pa;
+  function showFallback() { document.getElementById('fallback').hidden = false; }
+  if (mobile) {
+    setTimeout(function () {
+      if (document.visibilityState === 'visible') showFallback();
+    }, 1500);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') showFallback();
+    });
+  } else {
+    showFallback();
+  }
+
+  document.getElementById('copy').addEventListener('click', function () {
+    var btn = this;
+    function done() { btn.textContent = 'Copied'; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(r.pa).then(done, fallback);
+    } else { fallback(); }
+    function fallback() {
+      var t = document.createElement('textarea');
+      t.value = r.pa; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+      document.body.appendChild(t); t.select();
+      try { if (document.execCommand('copy')) done(); } catch (e) {}
+      document.body.removeChild(t);
+    }
+  });
+})();
+</script>
+</body>
+</html>
